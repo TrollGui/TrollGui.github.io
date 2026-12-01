@@ -107,6 +107,7 @@
             padding: 4px;
             border-radius: 60px;
             border: 1px solid rgba(255, 255, 255, 0.03);
+            flex-wrap: wrap;
         }
         .tab {
             padding: 8px 20px;
@@ -118,6 +119,7 @@
             cursor: pointer;
             transition: 0.2s;
             border: none;
+            white-space: nowrap;
         }
         .tab.active {
             background: #1f2a3d;
@@ -509,7 +511,7 @@
 <div class="container">
     <div class="header-row">
         <div class="title-group">
-            <h1>✦ TrollGui</h1>
+            <h1>TrollGui</h1>
             <span class="led">
                 <span class="led-dot" id="mainLed"></span>
                 <span id="mainLedLabel">pronto</span>
@@ -520,6 +522,7 @@
                 <button class="tab active" data-tab="downloads">📦 Downloads</button>
                 <button class="tab" data-tab="functions">⚡ Functions</button>
                 <button class="tab" data-tab="cleaner">🧹 Luau Cleaner</button>
+                <button class="tab" data-tab="loadstring">🔗 Loadstring Creator</button>
             </span>
         </div>
     </div>
@@ -571,6 +574,37 @@
             <span>Cole ou escreva um script e clique em <strong>Transformar</strong></span>
         </div>
     </div>
+
+    <div id="page-loadstring" class="page">
+        <div class="grid-2">
+            <div class="editor-box">
+                <div class="box-header">
+                    <span>✏️ Sua URL / Conteúdo</span>
+                    <span class="badge">entrada</span>
+                </div>
+                <textarea id="inputLoadstring" spellcheck="false" placeholder="Escreva aqui o que vai dentro do HttpGet...&#10;Ex: https://raw.githubusercontent.com/user/repo/main/script.lua"></textarea>
+            </div>
+            <div class="editor-box">
+                <div class="box-header">
+                    <span>🔗 Loadstring gerado</span>
+                    <span class="badge">saída</span>
+                </div>
+                <textarea id="outputLoadstring" spellcheck="false" readonly placeholder="O loadstring aparecerá aqui..."></textarea>
+            </div>
+        </div>
+        <div class="action-bar">
+            <div class="btn-group">
+                <button class="btn btn-primary" id="generateLoadstringBtn">⚡ Gerar Loadstring</button>
+                <button class="btn btn-copy" id="copyLoadstringBtn">📋 Copiar</button>
+                <button class="btn btn-outline" id="downloadLoadstringBtn">💾 Baixar .lua</button>
+                <button class="btn btn-danger" id="clearLoadstringBtn">🗑️ Limpar</button>
+            </div>
+        </div>
+        <div class="status" id="statusLoadstring">
+            <span class="led-dot green"></span>
+            <span>Escreva o conteúdo e clique em <strong>Gerar Loadstring</strong></span>
+        </div>
+    </div>
 </div>
 
 <div class="modal-overlay" id="modalOverlay">
@@ -600,7 +634,8 @@
         const pages = {
             downloads: document.getElementById('page-downloads'),
             functions: document.getElementById('page-functions'),
-            cleaner: document.getElementById('page-cleaner')
+            cleaner: document.getElementById('page-cleaner'),
+            loadstring: document.getElementById('page-loadstring')
         };
 
         tabs.forEach(tab => {
@@ -617,10 +652,14 @@
         const scriptText = `loadstring(game:HttpGet("https://raw.githubusercontent.com/TrollGui/TrollGuiScript/refs/heads/main/TrollGui"))()`;
         const toast = document.getElementById('toast');
 
+        function showToast() {
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 2200);
+        }
+
         document.getElementById('copyScriptBtn').addEventListener('click', function() {
             navigator.clipboard.writeText(scriptText).then(() => {
-                toast.classList.add('show');
-                setTimeout(() => toast.classList.remove('show'), 2200);
+                showToast();
             }).catch(() => {
                 const area = document.createElement('textarea');
                 area.value = scriptText;
@@ -628,8 +667,7 @@
                 area.select();
                 document.execCommand('copy');
                 area.remove();
-                toast.classList.add('show');
-                setTimeout(() => toast.classList.remove('show'), 2200);
+                showToast();
             });
         });
 
@@ -697,14 +735,6 @@
         });
         modalOverlay.addEventListener('click', (e) => {
             if (e.target === modalOverlay) modalOverlay.classList.remove('open');
-        });
-
-        document.addEventListener('keydown', (e) => {
-            if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
-                const container = document.querySelector('.container');
-                container.style.transition = 'opacity 0.15s';
-                container.style.opacity = container.style.opacity === '0.15' ? '1' : '0.15';
-            }
         });
 
         // ========== Luau Cleaner ==========
@@ -969,7 +999,109 @@
             }
         });
 
+        // ========== Loadstring Creator ==========
+        const inputLoadstring = document.getElementById('inputLoadstring');
+        const outputLoadstring = document.getElementById('outputLoadstring');
+        const statusLoadstring = document.getElementById('statusLoadstring');
+
+        function setLoadstringStatus(message, type = 'info') {
+            const dot = statusLoadstring.querySelector('.led-dot');
+            if (dot) {
+                dot.className = 'led-dot';
+                if (type === 'ok') dot.classList.add('green');
+                else if (type === 'warn') dot.classList.add('amber');
+                else dot.classList.add('green');
+            }
+            const textSpan = statusLoadstring.querySelector('span:last-child') || statusLoadstring;
+            if (textSpan.tagName === 'SPAN') {
+                textSpan.innerHTML = message;
+            } else {
+                statusLoadstring.innerHTML = `<span class="led-dot green"></span><span>${message}</span>`;
+            }
+        }
+
+        function generateLoadstring() {
+            const content = inputLoadstring.value.trim();
+            if (!content) {
+                outputLoadstring.value = '';
+                setLoadstringStatus('⚠️ Escreva algo na caixa de entrada primeiro.', 'warn');
+                setMainLed('amber', 'vazio');
+                return;
+            }
+            const escaped = content.replace(/"/g, '\\"');
+            const generated = `loadstring(game:HttpGet("${escaped}"))()`;
+            outputLoadstring.value = generated;
+            setLoadstringStatus('✅ Loadstring gerado com sucesso!', 'ok');
+            setMainLed('green', 'loadstring');
+        }
+
+        document.getElementById('generateLoadstringBtn').addEventListener('click', generateLoadstring);
+
+        document.getElementById('copyLoadstringBtn').addEventListener('click', async function() {
+            const text = outputLoadstring.value;
+            if (!text.trim()) {
+                setLoadstringStatus('⚠️ Não há loadstring para copiar.', 'warn');
+                return;
+            }
+            try {
+                await navigator.clipboard.writeText(text);
+                setLoadstringStatus('✅ Loadstring copiado para a área de transferência!', 'ok');
+                showToast();
+            } catch {
+                try {
+                    outputLoadstring.focus();
+                    outputLoadstring.select();
+                    document.execCommand('copy');
+                    setLoadstringStatus('✅ Loadstring copiado!', 'ok');
+                    showToast();
+                } catch {
+                    setLoadstringStatus('❌ Não foi possível copiar automaticamente.', 'warn');
+                }
+            }
+        });
+
+        document.getElementById('downloadLoadstringBtn').addEventListener('click', function() {
+            const text = outputLoadstring.value;
+            if (!text.trim()) {
+                setLoadstringStatus('⚠️ Não há loadstring para baixar.', 'warn');
+                return;
+            }
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'loadstring.lua';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            setLoadstringStatus('💾 Loadstring baixado como loadstring.lua', 'ok');
+        });
+
+        document.getElementById('clearLoadstringBtn').addEventListener('click', function() {
+            inputLoadstring.value = '';
+            outputLoadstring.value = '';
+            setLoadstringStatus('🗑️ Tudo foi limpo.', 'info');
+            setMainLed('green', 'pronto');
+        });
+
+        inputLoadstring.addEventListener('input', function() {
+            if (this.value.trim() === '') {
+                setMainLed('amber', 'vazio');
+            } else {
+                setMainLed('green', 'editando');
+            }
+        });
+
+        inputLoadstring.addEventListener('keydown', function(e) {
+            if (e.ctrlKey && e.key === 'Enter') {
+                e.preventDefault();
+                generateLoadstring();
+            }
+        });
+
         setStatus('✏️ Escreva ou cole um script e clique em <strong>Transformar</strong>', 'info');
+        setLoadstringStatus('✏️ Escreva o conteúdo e clique em <strong>Gerar Loadstring</strong>', 'info');
         setMainLed('green', 'pronto');
     })();
 </script>
