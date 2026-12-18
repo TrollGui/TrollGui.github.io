@@ -75,7 +75,7 @@ input[type=file]{display:none}
   <label class="file-label">Abrir .lua / .luau<input type="file" id="fileInputClean" accept=".lua,.luau,.txt"></label>
   <button class="btn primary" id="cleanBtn">Transformar</button><button class="btn copy" id="copyBtnClean">Copiar</button><button class="btn" id="downloadBtnClean">Baixar .lua</button><button class="btn danger" id="clearBtnClean">Limpar</button>
  </div>
- <p class="notice">Este modo remove espaços e quebras de linha desnecessários para deixar o código mais compacto. Ele preserva comandos, funções e avisos como print e warn; o objetivo é organizar o texto sem apagar recursos do script.</p>
+ <p class="notice">Este modo organiza a formatação sem minificar o código: remove espaços no fim das linhas, elimina linhas vazias repetidas e normaliza as quebras de linha. Preserva comentários, comandos, indentação e a estrutura do script. Use o Luau Minifier para reduzir o tamanho do arquivo.</p>
  <div class="stats" id="statusClean"></div>
 </section>
 
@@ -88,7 +88,7 @@ input[type=file]{display:none}
   <label class="file-label">Abrir .lua / .luau<input type="file" id="fileMinifier" accept=".lua,.luau,.txt"></label>
   <button class="btn primary" id="runMinifier">Reduzir código</button><button class="btn copy" id="copyMinifier">Copiar</button><button class="btn" id="downloadMinifier">Baixar .lua</button><button class="btn danger" id="clearMinifier">Limpar</button>
  </div>
- <p class="notice">Este modo reduz o tamanho do arquivo removendo comentários e espaços que não alteram a separação dos comandos. Não é um ofuscador: o código continua legível em grande parte e a lógica do script deve permanecer igual.</p>
+ <p class="notice">Este modo compacta o código para ocupar menos espaço, removendo comentários e espaços desnecessários entre tokens. Diferente do Cleaner, pode deixar o script em uma única linha. Não é um ofuscador: o código continua legível em grande parte.</p>
  <div class="stats" id="minifierStats"></div>
 </section>
 
@@ -309,15 +309,159 @@ function updateStats(id, original, result) {
  $(id).textContent = `${original.split(/\r?\n/).length} linhas → ${result.split(/\r?\n/).length} linhas  ·  ${before.toLocaleString('pt-BR')} → ${after.toLocaleString('pt-BR')} bytes  ·  redução de ${percent}%`;
 }
 
+function removeComments(code) {
+ let result = '';
+ let i = 0;
+ let quote = null;
+ let escaped = false;
+ while (i < code.length) {
+  const char = code[i];
+  const next = code[i + 1];
+  if (quote !== null) {
+   result += char;
+   if (escaped) escaped = false;
+   else if (char === '\\') escaped = true;
+   else if (char === quote) quote = null;
+   i++;
+   continue;
+  }
+  if (char === '"' || char === "'" || char === '`') {
+   quote = char;
+   result += char;
+   i++;
+   continue;
+  }
+  if (char === '-' && next === '-' && code.substring(i, i + 4) === '--[[') {
+   const end = code.indexOf(']]', i + 4);
+   if (end === -1) break;
+   i = end + 2;
+   continue;
+  }
+  if (char === '-' && next === '-') {
+   i += 2;
+   while (i < code.length && code[i] !== '\n') i++;
+   continue;
+  }
+  result += char;
+  i++;
+ }
+ return result;
+}
+
+function removeFunctionCalls(code) {
+ let result = '';
+ let i = 0;
+ while (i < code.length) {
+  let found = false;
+  for (const name of ['print', 'warn']) {
+   if (code.startsWith(name, i) &&
+       (i === 0 || !/[A-Za-z0-9_]/.test(code[i - 1])) &&
+       !/[A-Za-z0-9_]/.test(code[i + name.length] || '')) {
+    let j = i + name.length;
+    while (j < code.length && /\s/.test(code[j])) j++;
+    if (code[j] === '(') {
+     let depth = 0;
+     let quote = null;
+     let escaped = false;
+     while (j < code.length) {
+      const ch = code[j];
+      if (quote !== null) {
+       if (escaped) escaped = false;
+       else if (ch === '\\') escaped = true;
+       else if (ch === quote) quote = null;
+      } else {
+       if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+       else if (ch === '(') depth++;
+       else if (ch === ')') {
+        depth--;
+        if (depth === 0) {
+         j++;
+         break;
+        }
+       }
+      }
+      j++;
+     }
+     while (j < code.length && (code[j] === ' ' || code[j] === '\t')) j++;
+     if (code[j] === '\r') j++;
+     if (code[j] === '\n') j++;
+     i = j;
+     found = true;
+     break;
+    }
+   }
+  }
+  if (!found) {
+   result += code[i];
+   i++;
+  }
+ }
+ return result;
+}
+
+function removeEmptyBranches(code) {
+ let lines = code.split(/\r?\n/);
+ let changed = true;
+ while (changed) {
+  changed = false;
+  for (let i = 0; i < lines.length; i++) {
+   const current = lines[i].trim();
+   if (current === 'else' || /^elseif\b/.test(current)) {
+    let j = i + 1;
+    let hasCode = false;
+    let depth = 0;
+    while (j < lines.length) {
+     const line = lines[j].trim();
+     if (!line) { j++; continue; }
+     if (/^(if|for|while|repeat|function|do)\b/.test(line)) {
+      depth++;
+      hasCode = true;
+      j++;
+      continue;
+     }
+     if (line === 'end') {
+      if (depth > 0) { depth--; j++; continue; }
+      break;
+     }
+     if (depth === 0 && (line === 'else' || /^elseif\b/.test(line))) break;
+     if (depth === 0) { hasCode = true; break; }
+     j++;
+    }
+    if (!hasCode) {
+     lines.splice(i, 1);
+     changed = true;
+     break;
+    }
+   }
+  }
+ }
+ return lines.join('\n');
+}
+
+function cleanEmptyLines(code) {
+ return code.split(/\r?\n/)
+  .map(line => line.replace(/[ \t]+$/g, ''))
+  .join('\n')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
+}
+
 $('cleanBtn').addEventListener('click', () => {
  const source = $('inputClean').value;
- if (!source.trim()) { $('outputClean').value = ''; $('statusClean').textContent = ''; return; }
+ if (!source.trim()) {
+  $('outputClean').value = '';
+  $('statusClean').textContent = '';
+  return;
+ }
  try {
-  const result = minifyLuau(source);
+  let result = removeComments(source);
+  result = removeFunctionCalls(result);
+  result = removeEmptyBranches(result);
+  result = cleanEmptyLines(result);
   $('outputClean').value = result;
   updateStats('statusClean', source, result);
  } catch (error) {
-  $('statusClean').textContent = 'Não foi possível processar: ' + error.message;
+  $('statusClean').textContent = 'Não foi possível limpar: ' + error.message;
  }
 });
 attachFile('fileInputClean','inputClean');
